@@ -31,6 +31,8 @@ pub(crate) const COVER_ROW_HEIGHT: f32 = 44.0;
 pub struct State {
     /// Library generation the photo/bio fetch was last requested for.
     info_epoch: Option<u64>,
+    /// More artists may still need their photo/bio fetched.
+    more_info: bool,
     /// The "Favourites" chip is on.
     favourites_only: bool,
     /// `(library generation, search epoch)` the favourite rows were built for.
@@ -68,6 +70,7 @@ pub fn enter(app: &mut App) {
         }
         _ => {
             app.views.artists.info_epoch = Some(app.session.library.generation());
+            app.views.artists.more_info = true;
             let effect = app.session.fetch_artist_info_for_visible();
             app.run(effect);
         }
@@ -547,8 +550,14 @@ fn browse(app: &mut App, ui: &mut Ui) {
     let epoch = app.session.library.generation();
     if app.views.artists.info_epoch != Some(epoch) {
         app.views.artists.info_epoch = Some(epoch);
+        app.views.artists.more_info = true;
+    }
+    // The fetch is capped per batch: when one has finished, start the next
+    // until every artist has been looked at.
+    if app.views.artists.more_info && app.session.artist_info.pending.is_empty() {
         let effect = app.session.fetch_artist_info_for_visible();
         app.run(effect);
+        app.views.artists.more_info = !app.session.artist_info.pending.is_empty();
     }
     refresh_favourites(app);
 
