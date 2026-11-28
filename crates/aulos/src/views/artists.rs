@@ -33,8 +33,13 @@ pub struct State {
     favourites_only: bool,
     /// `(library generation, search epoch)` the favourite rows were built for.
     fav_key: Option<u64>,
-    /// Positions in `visible_artists()` of artists with a favourite track.
+    /// Positions in `visible_artists()` of artists passing the favourites
+    /// and genre filters.
     fav_rows: Vec<usize>,
+    /// Selected genre filter (`None` = any genre).
+    genre: Option<String>,
+    /// Genres present among the visible artists.
+    genres: Vec<String>,
     /// The biography is shown in full.
     bio_expanded: bool,
     /// Artist the detail state belongs to.
@@ -419,28 +424,58 @@ struct BrowseOut {
     split: Option<bool>,
     clear_search: bool,
     toggle_favourites: bool,
+    genre: Option<Option<String>>,
     settings: bool,
 }
 
-/// Rebuilds the favourite-artist rows when the library or filter changed.
+/// Whether a row filter (favourites or genre) is active.
+fn filtered(state: &State) -> bool {
+    state.favourites_only || state.genre.is_some()
+}
+
+/// Rebuilds the genre list and the filtered artist rows when the library or
+/// a filter changed.
 fn refresh_favourites(app: &mut App) {
     let state = &mut app.views.artists;
-    if !state.favourites_only {
-        return;
-    }
     let lib = &app.session.library;
     let key = lib.visible_epoch();
     if state.fav_key == Some(key) {
         return;
     }
     state.fav_key = Some(key);
+    let mut genres: Vec<String> = lib
+        .visible_artists()
+        .iter()
+        .flat_map(|ar| ar.albums.iter().flat_map(|al| al.genres()))
+        .collect();
+    genres.sort_by_key(|g| g.to_lowercase());
+    genres.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    state.genres = genres;
+    if state
+        .genre
+        .as_ref()
+        .is_some_and(|g| !state.genres.iter().any(|x| x.eq_ignore_ascii_case(g)))
+    {
+        state.genre = None;
+    }
     state.fav_rows.clear();
+    if !filtered(state) {
+        return;
+    }
+    let (fav, genre) = (state.favourites_only, state.genre.clone());
     for (i, artist) in lib.visible_artists().iter().enumerate() {
-        if artist
-            .albums
-            .iter()
-            .any(|a| a.tracks.iter().any(|t| t.is_favorite))
-        {
+        let fav_ok = !fav
+            || artist
+                .albums
+                .iter()
+                .any(|a| a.tracks.iter().any(|t| t.is_favorite));
+        let genre_ok = genre.as_deref().is_none_or(|g| {
+            artist
+                .albums
+                .iter()
+                .any(|a| a.genres().iter().any(|x| x.eq_ignore_ascii_case(g)))
+        });
+        if fav_ok && genre_ok {
             state.fav_rows.push(i);
         }
     }
@@ -470,14 +505,12 @@ fn browse(app: &mut App, ui: &mut Ui) {
         let pal = a.pal;
         let lib = &a.session.library;
         let artists = lib.visible_artists();
-        let rows = a
-            .views
-            .artists
-            .favourites_only
-            .then_some(a.views.artists.fav_rows.as_slice());
+        let rows = filtered(&a.views.artists).then_some(a.views.artists.fav_rows.as_slice());
         let count = rows.map_or(artists.len(), <[usize]>::len);
         let split = a.session.config.config.split_artist_tags;
         let favourites_only = a.views.artists.favourites_only;
+        let genre = a.views.artists.genre.clone();
+        let genres = a.views.artists.genres.as_slice();
         let online = photos_enabled(a);
 
         egui::ScrollArea::vertical()
@@ -526,6 +559,39 @@ fn browse(app: &mut App, ui: &mut Ui) {
                             {
                                 out.toggle_favourites = true;
                             }
+                            if !genres.is_empty() {
+                                let label = genre
+                                    .clone()
+                                    .unwrap_or_else(|| aulos_core::fl!("genre-label"));
+                                let resp =
+                                    chip(ui, &label, genre.is_some(), Some(regular::CARET_DOWN));
+                                egui::Popup::menu(&resp).show(|ui| {
+                                    ui.set_min_width(160.0);
+                                    egui::ScrollArea::vertical()
+                                        .max_height(320.0)
+                                        .show(ui, |ui| {
+                                            if ui
+                                                .selectable_label(
+                                                    genre.is_none(),
+                                                    aulos_core::fl!("albums-filter-any-genre"),
+                                                )
+                                                .clicked()
+                                            {
+                                                out.genre = Some(None);
+                                                ui.close();
+                                            }
+                                            for g in genres {
+                                                let on = genre
+                                                    .as_deref()
+                                                    .is_some_and(|c| c.eq_ignore_ascii_case(g));
+                                                if ui.selectable_label(on, g).clicked() {
+                                                    out.genre = Some(Some(g.clone()));
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                });
+                            }
                         });
                         ui.add_space(16.0);
 
@@ -573,6 +639,11 @@ fn browse(app: &mut App, ui: &mut Ui) {
     if out.toggle_favourites {
         let state = &mut app.views.artists;
         state.favourites_only = !state.favourites_only;
+        state.fav_key = None;
+    }
+    if let Some(g) = out.genre {
+        let state = &mut app.views.artists;
+        state.genre = g;
         state.fav_key = None;
     }
     if let Some(name) = out.open {
