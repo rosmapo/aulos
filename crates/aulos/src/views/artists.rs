@@ -41,13 +41,9 @@ pub struct State {
     detail: String,
     /// Derived data of the artist shown in the detail route.
     top: Option<TopTracks>,
-    /// Selected top-track row (`Track::key`).
-    selected: Option<String>,
 }
 
-/// The cached header summary of the open artist. The ranked "Top tracks"
-/// themselves live in the session (`library.artist_top`), loaded from the
-/// play history when the artist or the library changes.
+/// The cached header summary of the open artist (its main genres).
 struct TopTracks {
     name: String,
     epoch: u64,
@@ -883,16 +879,14 @@ fn list_body(
 struct DetailOut {
     play: bool,
     shuffle: bool,
-    play_track: Option<String>,
-    select: Option<String>,
     toggle_bio: bool,
     open_album: Option<String>,
     play_album: Option<usize>,
     action: Option<MenuAction>,
 }
 
-/// (Re)builds the artist's genre summary and asks the session to rank the
-/// "Top tracks" by play count when the artist or the library changed.
+/// (Re)builds the artist's genre summary when the artist or the library
+/// changed.
 fn refresh_top(app: &mut App, idx: usize) {
     let epoch = app.session.library.generation();
     let artist = &app.session.library.artists[idx];
@@ -932,8 +926,6 @@ fn refresh_top(app: &mut App, idx: usize) {
         epoch,
         genres,
     });
-    let effect = app.session.load_artist_top(idx);
-    app.run(effect);
 }
 
 fn artist_tracks(app: &App, idx: usize) -> Vec<Track> {
@@ -956,7 +948,6 @@ fn detail(app: &mut App, ui: &mut Ui, name: &str) {
         let state = &mut app.views.artists;
         state.detail = name.to_owned();
         state.bio_expanded = false;
-        state.selected = None;
         state.top = None;
     }
     let Some(idx) = app.session.library.find_artist(name) else {
@@ -1014,17 +1005,9 @@ fn detail(app: &mut App, ui: &mut Ui, name: &str) {
                         ui.spacing_mut().item_spacing = Vec2::ZERO;
                         hero(ui, a, artist, &mut out);
                         ui.add_space(26.0);
-                        let wide = ui.available_width() >= 320.0 * 2.0 + 36.0;
-                        if wide {
-                            ui.spacing_mut().item_spacing.x = 36.0;
-                            ui.columns(2, |cols| {
-                                top_tracks(&mut cols[0], a, &mut out);
-                                about(&mut cols[1], a, &artist.name, &mut out);
-                            });
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                        } else {
-                            top_tracks(ui, a, &mut out);
-                            ui.add_space(28.0);
+                        // The About block only when the biography is on (or
+                        // already fetched).
+                        if bio_enabled(a) || a.session.artist_info.bios.contains_key(&artist.name) {
                             about(ui, a, &artist.name, &mut out);
                         }
                         if !artist.albums.is_empty() {
@@ -1038,9 +1021,6 @@ fn detail(app: &mut App, ui: &mut Ui, name: &str) {
     if out.toggle_bio {
         let state = &mut app.views.artists;
         state.bio_expanded = !state.bio_expanded;
-    }
-    if out.select.is_some() {
-        app.views.artists.selected = out.select;
     }
     if out.play {
         let tracks = artist_tracks(app, idx);
@@ -1062,12 +1042,6 @@ fn detail(app: &mut App, ui: &mut Ui, name: &str) {
             let update = app.session.play_tracks(tracks, start);
             app.run(update);
         }
-    }
-    if let Some(key) = out.play_track {
-        let tracks = artist_tracks(app, idx);
-        let start = tracks.iter().position(|t| t.has_key(&key)).unwrap_or(0);
-        let update = app.session.play_tracks(tracks, start);
-        app.run(update);
     }
     if let Some(album) = out.play_album {
         let update = app.session.play_artist_album(idx, album, 0);
@@ -1205,60 +1179,6 @@ fn hero_buttons(ui: &mut Ui, artist: &Artist, out: &mut DetailOut) {
     });
 }
 
-fn top_tracks(ui: &mut Ui, a: &App, out: &mut DetailOut) {
-    ui.spacing_mut().item_spacing = Vec2::ZERO;
-    let Some(top) = a.views.artists.top.as_ref() else {
-        return;
-    };
-    let ranked = match &a.session.library.artist_top {
-        Some(t) if t.artist == top.name => t.tracks.as_slice(),
-        _ => &[],
-    };
-    if ranked.is_empty() {
-        return;
-    }
-    label_text(
-        ui,
-        &aulos_core::fl!("artists-top-tracks"),
-        theme::semibold(17.0),
-        a.pal.text,
-    );
-    ui.add_space(10.0);
-    let current = a.session.playback.current_track.as_ref().map(|t| t.key());
-    for (i, track) in ranked.iter().enumerate() {
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(ui.available_width(), COVER_ROW_HEIGHT), Sense::hover());
-        let number = (i + 1).to_string();
-        let (resp, action) = cover_track_row(
-            ui,
-            a,
-            rect,
-            CoverRow {
-                track,
-                number: &number,
-                subtitle: &track.album,
-                album_col: false,
-                current: current.as_deref().is_some_and(|k| track.has_key(k)),
-                selected: a
-                    .views
-                    .artists
-                    .selected
-                    .as_deref()
-                    .is_some_and(|k| track.has_key(k)),
-            },
-        );
-        if resp.clicked() {
-            let key = track.key();
-            out.select = Some(key.clone());
-            out.play_track = Some(key);
-        }
-        if let Some(action) = action {
-            out.action = Some(action);
-        }
-        ui.add_space(6.0);
-    }
-}
-
 fn about(ui: &mut Ui, a: &App, name: &str, out: &mut DetailOut) {
     ui.spacing_mut().item_spacing = Vec2::ZERO;
     let pal = a.pal;
@@ -1359,6 +1279,14 @@ fn discography(ui: &mut Ui, a: &App, artist: &Artist, out: &mut DetailOut) {
     let w = ui.available_width();
     let cols = (((w + gap_x) / (card_w + gap_x)).floor() as usize).max(1);
     let n = artist.albums.len();
+    // Oldest first; albums without a year go last (the sort is stable, so
+    // albums of one year keep the library's order). `order` maps a grid
+    // slot to the index in `artist.albums`.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&i| {
+        let year = artist.albums[i].year;
+        (year == 0, year)
+    });
     let grid_rows = n.div_ceil(cols);
     let (rect, _) = ui.allocate_exact_size(
         vec2(w, (grid_rows as f32 * stride - gap_y).max(0.0)),
@@ -1372,7 +1300,8 @@ fn discography(ui: &mut Ui, a: &App, artist: &Artist, out: &mut DetailOut) {
             if i >= n {
                 break;
             }
-            let album = &artist.albums[i];
+            let album_index = order[i];
+            let album = &artist.albums[album_index];
             let x = rect.left() + c as f32 * (card_w + gap_x);
             let y = rect.top() + r as f32 * stride;
             let cell = Rect::from_min_size(pos2(x, y), vec2(card_w, cell_h));
@@ -1420,7 +1349,7 @@ fn discography(ui: &mut Ui, a: &App, artist: &Artist, out: &mut DetailOut) {
                 pal.text_2,
             );
             if play.clicked() {
-                out.play_album = Some(i);
+                out.play_album = Some(album_index);
             } else if resp.clicked() {
                 out.open_album = Some(album.cover_key.clone());
             }
