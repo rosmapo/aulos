@@ -186,10 +186,11 @@ impl Session {
     }
 
     /// The active provider for an artist-info fetch, with whether it is
-    /// Subsonic and what to fetch. `None` when there is no provider, or in
-    /// Local/MPD mode when neither `Config::fetch_artist_bio` nor
-    /// `Config::fetch_artist_photos` is on; Subsonic always runs, as its
-    /// data comes from the server, not the network toggles.
+    /// Subsonic and what to fetch. `None` when there is no provider. In
+    /// Local/MPD mode, when neither `Config::fetch_artist_bio` nor
+    /// `Config::fetch_artist_photos` is on, only the local photo files are
+    /// read; Subsonic always runs, as its data comes from the server, not the
+    /// network toggles.
     fn artist_info_source(&self) -> Option<(Arc<dyn MusicProvider>, bool, ArtistInfoWanted)> {
         let provider = self.providers.registry.active_shared()?;
         let is_subsonic = provider.provider_type() == ProviderType::Subsonic;
@@ -198,7 +199,9 @@ impl Session {
         } else {
             self.artist_info_wanted()
         };
-        wanted.any().then_some((provider, is_subsonic, wanted))
+        // Without online sources the photo files of the photos folder are
+        // still read.
+        Some((provider, is_subsonic, wanted))
     }
 
     /// Lazily fetches artist bio/image for the Artists page. Only artists

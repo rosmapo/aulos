@@ -74,6 +74,8 @@ pub enum MenuAction {
     },
     /// Arm or disarm "stop after the current song" (the playing track's menu).
     ToggleStopAfter,
+    /// Pick an image file as the photo of an artist.
+    ChangeArtistPhoto(String),
 }
 
 /// Trailing content of a menu row.
@@ -419,6 +421,16 @@ fn artist_menu_with(response: &Response, name: &str, click: bool) -> Option<Menu
                 .clicked()
                 {
                     out = Some(MenuAction::Open(Route::Artist(name.to_owned())));
+                }
+                if menu_item(
+                    ui,
+                    regular::IMAGE,
+                    &aulos_core::fl!("artist-change-photo"),
+                    Trailing::None,
+                )
+                .clicked()
+                {
+                    out = Some(MenuAction::ChangeArtistPhoto(name.to_owned()));
                 }
                 out
             },
@@ -782,6 +794,7 @@ pub fn apply(app: &mut App, action: MenuAction) {
             );
         }
         MenuAction::Open(route) => app.navigate(route),
+        MenuAction::ChangeArtistPhoto(name) => super::artists::change_photo(app, name),
         MenuAction::TrackProperties(track) => {
             let effect = app.session.open_track_properties(track);
             app.run(effect);

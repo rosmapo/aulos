@@ -9,6 +9,7 @@ use crate::widgets::{
 };
 use aulos_core::config::ViewMode;
 use aulos_core::format::{format_duration, format_duration_coarse, format_thousands};
+use aulos_core::library::artist_info::ArtistInfoOutcome;
 use aulos_core::library::display::bio_preview;
 use aulos_core::library::scan_progress::ScanSnapshot;
 use aulos_core::library::{Artist, Track};
@@ -19,6 +20,7 @@ use egui::{
 };
 use egui_phosphor::{fill, regular};
 use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
 /// Height of the tinted hero gradient on detail pages.
 pub(crate) const HERO_HEIGHT: f32 = 274.0;
@@ -40,6 +42,8 @@ pub struct State {
     genre: Option<String>,
     /// Genres present among the visible artists.
     genres: Vec<String>,
+    /// Photos the user picked, waiting to be shown (filled by the dialog task).
+    photo_inbox: Arc<Mutex<Vec<Result<ArtistInfoOutcome, String>>>>,
     /// The biography is shown in full.
     bio_expanded: bool,
     /// Artist the detail state belongs to.
@@ -70,7 +74,58 @@ pub fn enter(app: &mut App) {
     }
 }
 
+/// Asks for an image file and makes it the photo of `name`; the photo file is
+/// kept in the artist photos folder, named after the artist.
+pub fn change_photo(app: &mut App, name: String) {
+    let store = Arc::clone(&app.session.artist_info.store);
+    let inbox = Arc::clone(&app.views.artists.photo_inbox);
+    let ctx = app.wake.clone();
+    app.handle.spawn(async move {
+        let filter_name = aulos_core::fl!("artist-photo-filter-images");
+        let filter = crate::dialogs::Filter::new(&filter_name, ["png", "jpg", "jpeg", "webp"]);
+        let Some(path) =
+            crate::dialogs::pick_file(&aulos_core::fl!("artist-photo-pick-title"), Some(&filter))
+                .await
+        else {
+            return;
+        };
+        let result = aulos_core::task::spawn_blocking(move || store.import_photo(&name, &path))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()));
+        if let Ok(mut inbox) = inbox.lock() {
+            inbox.push(result);
+        }
+        ctx.request_repaint();
+    });
+}
+
+/// Shows the photos the user picked since the last frame.
+fn take_picked_photos(app: &mut App) {
+    let picked = match app.views.artists.photo_inbox.lock() {
+        Ok(mut inbox) => std::mem::take(&mut *inbox),
+        Err(_) => return,
+    };
+    for result in picked {
+        match result {
+            Ok(outcome) => {
+                let name = outcome.name.clone();
+                if let Some(photo) = app.session.artist_info.apply_outcome(outcome) {
+                    app.covers.add_photo(photo);
+                }
+                if let Some(path) = app.session.artist_info.store.local_photo(&name) {
+                    app.toast(aulos_core::fl!(
+                        "artist-photo-saved",
+                        path = path.display().to_string()
+                    ));
+                }
+            }
+            Err(reason) => app.toast_error(aulos_core::fl!("artist-photo-failed", reason = reason)),
+        }
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut Ui) {
+    take_picked_photos(app);
     match app.route.clone() {
         Route::Artist(name) => detail(app, ui, &name),
         _ => browse(app, ui),

@@ -68,6 +68,34 @@ const USER_AGENT: &str = concat!(
     " (+https://github.com/M0Rf30/aulos)"
 );
 
+/// Extensions an artist photo file may have, in lookup order.
+const PHOTO_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// Cap on an image the user picks as an artist photo.
+const MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
+
+/// File name (without extension) of the photo of `name`: the name itself,
+/// minus the characters a file name cannot hold.
+pub fn photo_stem(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('.').trim().to_string();
+    if cleaned.is_empty() {
+        "_".into()
+    } else {
+        cleaned
+    }
+}
+
 const DEEZER_SEARCH_URL: &str = "https://api.deezer.com/search/artist";
 const WIKIPEDIA_SUMMARY_URL: &str = "https://en.wikipedia.org/api/rest_v1/page/summary";
 
@@ -174,6 +202,9 @@ impl ArtistInfoWanted {
 pub struct ArtistInfoStore {
     index_path: PathBuf,
     images_dir: PathBuf,
+    /// Artist photos, one file per artist named after it (`Name.jpg`). The
+    /// user can look here for a photo and replace it with a better one.
+    photos_dir: PathBuf,
 }
 
 impl ArtistInfoStore {
@@ -185,13 +216,105 @@ impl ArtistInfoStore {
     pub fn open(data_dir: &Path) -> Self {
         let root = data_dir.join("artist_info");
         let images_dir = root.join("images");
+        let photos_dir = root.join("photos");
         if let Err(e) = std::fs::create_dir_all(&images_dir) {
             tracing::warn!("artist_info cache dir unavailable, caching disabled: {e}");
+        }
+        if let Err(e) = std::fs::create_dir_all(&photos_dir) {
+            tracing::warn!("artist photos dir unavailable: {e}");
         }
         Self {
             index_path: root.join("index.json"),
             images_dir,
+            photos_dir,
         }
+    }
+
+    /// Folder holding the artist photos, one file per artist.
+    pub fn photos_dir(&self) -> &Path {
+        &self.photos_dir
+    }
+
+    /// The photo file of `name`, if one exists (any supported extension).
+    pub fn local_photo(&self, name: &str) -> Option<PathBuf> {
+        let stem = photo_stem(name);
+        PHOTO_EXTENSIONS
+            .iter()
+            .map(|ext| self.photos_dir.join(format!("{stem}.{ext}")))
+            .find(|path| path.is_file())
+    }
+
+    /// The decoded photo file of `name`.
+    pub fn read_local_photo(&self, name: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let bytes = std::fs::read(self.local_photo(name)?).ok()?;
+        crate::library::CoverArt::decode_thumbnail(&bytes, 640)
+    }
+
+    /// Writes `bytes` (an encoded image) as the photo of `name`, replacing any
+    /// earlier file of the artist. Returns the written path.
+    pub fn save_photo(&self, name: &str, bytes: &[u8]) -> Option<PathBuf> {
+        let stem = photo_stem(name);
+        let ext = match bytes {
+            [0x89, b'P', b'N', b'G', ..] => "png",
+            [
+                b'R',
+                b'I',
+                b'F',
+                b'F',
+                _,
+                _,
+                _,
+                _,
+                b'W',
+                b'E',
+                b'B',
+                b'P',
+                ..,
+            ] => "webp",
+            _ => "jpg",
+        };
+        for old in PHOTO_EXTENSIONS {
+            let _ = std::fs::remove_file(self.photos_dir.join(format!("{stem}.{old}")));
+        }
+        let path = self.photos_dir.join(format!("{stem}.{ext}"));
+        match crate::fs_atomic::write(&path, bytes, false) {
+            Ok(()) => Some(path),
+            Err(e) => {
+                tracing::warn!("failed to save artist photo: {e}");
+                None
+            }
+        }
+    }
+
+    /// Takes a photo cached by an earlier version (hidden, named by a hash)
+    /// into the photos folder, so it is neither downloaded again nor lost.
+    fn adopt_legacy_image(&self, key: &str, name: &str) -> Option<(u32, u32, Vec<u8>)> {
+        let legacy = self.image_path(key);
+        let bytes = std::fs::read(&legacy).ok()?;
+        let decoded = crate::library::CoverArt::decode_thumbnail(&bytes, 640)?;
+        self.save_photo(name, &bytes)?;
+        let _ = std::fs::remove_file(legacy);
+        Some(decoded)
+    }
+
+    /// Makes the image file `src` the photo of `name`.
+    pub fn import_photo(&self, name: &str, src: &Path) -> Result<ArtistInfoOutcome, String> {
+        let size = std::fs::metadata(src).map_err(|e| e.to_string())?.len();
+        if size > MAX_IMPORT_BYTES {
+            return Err("the file is too large".into());
+        }
+        let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+        let image = crate::library::CoverArt::decode_thumbnail(&bytes, 640)
+            .ok_or_else(|| "not a supported image".to_string())?;
+        let path = self
+            .save_photo(name, &bytes)
+            .ok_or_else(|| "the photo could not be saved".to_string())?;
+        tracing::info!("artist photo of {name} saved to {}", path.display());
+        Ok(ArtistInfoOutcome {
+            name: name.to_string(),
+            bio: None,
+            image: Some(image),
+        })
     }
 
     fn load_index(&self) -> std::collections::HashMap<String, ArtistInfoEntry> {
@@ -335,6 +458,30 @@ struct WikipediaSummary {
     kind: String,
     #[serde(default)]
     extract: String,
+    #[serde(default)]
+    originalimage: Option<WikipediaImage>,
+    #[serde(default)]
+    thumbnail: Option<WikipediaImage>,
+}
+
+#[derive(serde::Deserialize)]
+struct WikipediaImage {
+    #[serde(default)]
+    source: String,
+}
+
+/// The picture of a Wikipedia `page/summary` response (a standard article
+/// only, not a disambiguation page).
+pub fn parse_wikipedia_image_url(json: &str) -> Option<String> {
+    let resp: WikipediaSummary = serde_json::from_str(json).ok()?;
+    if resp.kind != "standard" {
+        return None;
+    }
+    [resp.thumbnail, resp.originalimage]
+        .into_iter()
+        .flatten()
+        .map(|i| i.source)
+        .find(|u| u.starts_with("https://") && !u.to_lowercase().ends_with(".svg"))
 }
 
 /// Parses a Wikipedia REST `page/summary` response into a bio string, or
@@ -352,7 +499,8 @@ pub fn parse_wikipedia_extract(json: &str) -> Option<String> {
     Some(crate::format::truncate_str(extract, MAX_BIO_CHARS))
 }
 
-fn fetch_wikipedia_bio(
+/// The Wikipedia summary body of `artist_name`.
+fn fetch_wikipedia_summary(
     client: &crate::http::blocking::Client,
     artist_name: &str,
 ) -> Option<String> {
@@ -368,8 +516,7 @@ fn fetch_wikipedia_bio(
     if !resp.status().is_success() {
         return None;
     }
-    let body = resp.text().ok()?;
-    parse_wikipedia_extract(&body)
+    resp.text().ok()
 }
 
 /// A dedicated blocking client (distinct from `crate::app::HTTP_CLIENT`)
@@ -397,12 +544,16 @@ fn download_image(client: &crate::http::blocking::Client, url: &str) -> Option<V
 }
 
 /// Resolves one artist's info via Aulos's own keyless online agents
-/// (Deezer for the image, Wikipedia for the bio), consulting/populating
-/// `store` first. Blocking — call from `tokio::task::spawn_blocking`,
-/// never on the UI thread or an async task's own worker thread.
+/// (Deezer, then Wikipedia, for the image; Wikipedia for the bio).
 ///
-/// Only the parts in `wanted` are returned and fetched. A lookup that
-/// skipped a part is not cached, so allowing it later fetches it.
+/// The photo is a file in the store's photos folder: one that is already
+/// there (downloaded earlier or put there by the user) is used as it is, and
+/// nothing is downloaded for that artist. Only an artist without a photo is
+/// looked up online, if `wanted.photo` allows it; the result is saved there.
+/// A lookup that found nothing is remembered for a few days.
+///
+/// Blocking — call from `tokio::task::spawn_blocking`, never on the UI thread
+/// or an async task's own worker thread.
 pub fn resolve_via_agents(
     store: &ArtistInfoStore,
     name: &str,
@@ -410,47 +561,63 @@ pub fn resolve_via_agents(
     wanted: ArtistInfoWanted,
 ) -> ArtistInfoOutcome {
     let key = agents_cache_key(name);
+    let photo_key = format!("photo:{}", normalize(name));
 
-    if let Some(entry) = store.get_fresh(&key, now) {
-        let image = (wanted.photo && entry.image_cached)
-            .then(|| store.read_image(&key))
-            .flatten();
-        return ArtistInfoOutcome {
-            name: name.to_string(),
-            bio: entry.bio.filter(|_| wanted.bio),
-            image,
-        };
+    let mut image = store.read_local_photo(name);
+    if image.is_none() {
+        image = store.adopt_legacy_image(&key, name);
     }
 
+    let mut summary: Option<String> = None;
     let client = http_client();
-    let image_url = wanted
-        .photo
-        .then(|| fetch_deezer_image_url(client, name))
-        .flatten();
-    let bio = wanted
-        .bio
-        .then(|| fetch_wikipedia_bio(client, name))
-        .flatten();
-    let raw_image = image_url.and_then(|url| download_image(client, &url));
 
-    let image = raw_image.as_deref().and_then(|bytes| {
-        if wanted == ArtistInfoWanted::ALL {
-            store.save_image(&key, bytes);
+    let bio = if wanted.bio {
+        match store.get_fresh(&key, now) {
+            Some(entry) => entry.bio,
+            None => {
+                summary = fetch_wikipedia_summary(client, name);
+                let bio = summary.as_deref().and_then(parse_wikipedia_extract);
+                store.put(
+                    &key,
+                    ArtistInfoEntry {
+                        bio: bio.clone(),
+                        image_cached: false,
+                        fetched_at: now,
+                        negative: bio.is_none(),
+                    },
+                );
+                bio
+            }
         }
-        crate::library::CoverArt::decode_thumbnail(bytes, 640)
-    });
+    } else {
+        None
+    };
 
-    if wanted == ArtistInfoWanted::ALL {
-        let negative = bio.is_none() && image.is_none();
-        store.put(
-            &key,
-            ArtistInfoEntry {
-                bio: bio.clone(),
-                image_cached: image.is_some(),
-                fetched_at: now,
-                negative,
-            },
-        );
+    if image.is_none() && wanted.photo && store.get_fresh(&photo_key, now).is_none() {
+        let mut raw = fetch_deezer_image_url(client, name).and_then(|u| download_image(client, &u));
+        if raw.is_none() {
+            let summary = summary.or_else(|| fetch_wikipedia_summary(client, name));
+            raw = summary
+                .as_deref()
+                .and_then(parse_wikipedia_image_url)
+                .and_then(|u| download_image(client, &u));
+        }
+        image = raw.as_deref().and_then(|bytes| {
+            let decoded = crate::library::CoverArt::decode_thumbnail(bytes, 640)?;
+            store.save_photo(name, bytes)?;
+            Some(decoded)
+        });
+        if image.is_none() {
+            store.put(
+                &photo_key,
+                ArtistInfoEntry {
+                    bio: None,
+                    image_cached: false,
+                    fetched_at: now,
+                    negative: true,
+                },
+            );
+        }
     }
 
     ArtistInfoOutcome {
@@ -548,6 +715,16 @@ mod tests {
             bio: false,
             photo: true,
         };
+        // A recent failed photo lookup: no request is made for it.
+        store.put(
+            "photo:band",
+            ArtistInfoEntry {
+                bio: None,
+                image_cached: false,
+                fetched_at: 1000,
+                negative: true,
+            },
+        );
         assert!(
             resolve_via_agents(&store, "Band", 1001, photo_only)
                 .bio
@@ -649,5 +826,49 @@ mod tests {
             None
         );
         assert_eq!(parse_wikipedia_extract("not json"), None);
+    }
+
+    #[test]
+    fn photo_stem_is_a_safe_file_name() {
+        assert_eq!(photo_stem("AC/DC"), "AC_DC");
+        assert_eq!(photo_stem("  Sigur Rós "), "Sigur Rós");
+        assert_eq!(photo_stem("..."), "_");
+        assert_eq!(photo_stem("What?"), "What_");
+    }
+
+    #[test]
+    fn a_photo_file_is_found_replaced_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("aulos-artist-photo-{}", std::process::id()));
+        let store = ArtistInfoStore::open(&dir);
+        assert!(store.local_photo("Band").is_none());
+        let mut png = Vec::new();
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let path = store.save_photo("Band", &png).unwrap();
+        assert_eq!(path.file_name().unwrap(), "Band.png");
+        assert_eq!(store.local_photo("Band"), Some(path));
+        assert_eq!(
+            store.read_local_photo("Band").map(|p| (p.0, p.1)),
+            Some((4, 4))
+        );
+        // A later photo replaces the file, whatever its extension.
+        store.save_photo("Band", b"\xff\xd8\xff").unwrap();
+        assert_eq!(
+            store.local_photo("Band").unwrap().file_name().unwrap(),
+            "Band.jpg"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wikipedia_image_comes_from_a_standard_article() {
+        let json = r#"{"type":"standard","extract":"x","thumbnail":{"source":"https://upload.wikimedia.org/a.jpg"}}"#;
+        assert_eq!(
+            parse_wikipedia_image_url(json).as_deref(),
+            Some("https://upload.wikimedia.org/a.jpg")
+        );
+        let disambiguation = json.replace("standard", "disambiguation");
+        assert!(parse_wikipedia_image_url(&disambiguation).is_none());
     }
 }
