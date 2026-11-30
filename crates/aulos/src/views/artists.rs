@@ -463,11 +463,6 @@ fn server_info(app: &App) -> bool {
         .is_some_and(|p| p.provider_type() == ProviderType::Subsonic)
 }
 
-/// Whether artist photos can be fetched for the active source.
-fn photos_enabled(app: &App) -> bool {
-    app.session.config.config.fetch_artist_photos || server_info(app)
-}
-
 /// Whether artist biographies can be fetched for the active source.
 fn bio_enabled(app: &App) -> bool {
     app.session.config.config.fetch_artist_bio || server_info(app)
@@ -575,7 +570,6 @@ fn browse(app: &mut App, ui: &mut Ui) {
         let favourites_only = a.views.artists.favourites_only;
         let genre = a.views.artists.genre.clone();
         let genres = a.views.artists.genres.as_slice();
-        let online = photos_enabled(a);
 
         egui::ScrollArea::vertical()
             .id_salt("artists_scroll")
@@ -676,21 +670,6 @@ fn browse(app: &mut App, ui: &mut Ui) {
                             grid_body(ui, a, artists, rows, count, &mut out);
                         }
 
-                        if count > 0 && !online {
-                            ui.add_space(24.0);
-                            let (rect, _) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), 16.0),
-                                Sense::hover(),
-                            );
-                            paint_text(
-                                ui.painter(),
-                                rect,
-                                Align::Center,
-                                &aulos_core::fl!("artists-photos-hint"),
-                                theme::regular(12.0),
-                                pal.text_3,
-                            );
-                        }
                         ui.add_space(32.0);
                     });
             });
