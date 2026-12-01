@@ -17,7 +17,7 @@ use std::time::Duration;
 /// server response (dates, bit depth, release types, suffix, ...). Bump it
 /// whenever a parser change should reach already-stored rows: on the next
 /// open every local file is re-probed and every remote library re-synced.
-const PARSER_VERSION: i64 = 1;
+const PARSER_VERSION: i64 = 2;
 
 /// Base schema for the tracks table.
 const SCHEMA_BASE: &str = "
@@ -707,10 +707,12 @@ impl LibraryDb {
             .execute(
                 "INSERT INTO tracks (path, title, artist, album_artist, album, genre,
                  track_number, disc_number, year, duration_ms, bitrate, sample_rate, mtime,
-                 provider, provider_track_id, bit_depth, release_type, added_at, suffix)
+                 provider, provider_track_id, bit_depth, release_type, added_at, suffix,
+                 rg_track_gain, rg_album_gain)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18, ?19)
+                         ?17, ?18, ?19, ?20, ?21)
                  ON CONFLICT(path) DO UPDATE SET
+                    rg_track_gain=excluded.rg_track_gain, rg_album_gain=excluded.rg_album_gain,
                     release_type=excluded.release_type, suffix=excluded.suffix,
                     added_at=CASE WHEN tracks.added_at = 0 THEN excluded.mtime
                                   ELSE tracks.added_at END,
@@ -746,6 +748,8 @@ impl LibraryDb {
                         crate::unix_now()
                     },
                     track.suffix,
+                    track.rg_track_gain,
+                    track.rg_album_gain,
                 ],
             )
             .map_err(|e| format!("Upsert error: {e}"))?;
@@ -2224,6 +2228,22 @@ mod tests {
         assert_eq!(stored("/music/a.flac"), "/music/a.flac");
         let tracks = db.all_tracks(Some("subsonic-home")).unwrap();
         assert_eq!(tracks[0].source_uri, "subsonic://subsonic-home/song-1");
+    }
+
+    #[test]
+    fn a_scanned_local_track_keeps_its_replay_gain() {
+        let db = LibraryDb::open_memory().unwrap();
+        let track = Track {
+            path: "/music/a.flac".into(),
+            provider_id: "local".into(),
+            rg_track_gain: Some(-9.83),
+            rg_album_gain: Some(-8.5),
+            ..Track::default()
+        };
+        db.upsert_track(&track, 10).unwrap();
+        let stored = &db.all_tracks(Some("local")).unwrap()[0];
+        assert_eq!(stored.rg_track_gain, Some(-9.83));
+        assert_eq!(stored.rg_album_gain, Some(-8.5));
     }
 
     #[test]
