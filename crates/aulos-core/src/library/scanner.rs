@@ -373,7 +373,7 @@ mod tests {
         root
     }
 
-    fn local_track(path: PathBuf) -> Track {
+    pub(crate) fn local_track(path: PathBuf) -> Track {
         Track {
             id: 0,
             path: path.clone(),

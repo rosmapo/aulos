@@ -2234,11 +2234,9 @@ mod tests {
     fn a_scanned_local_track_keeps_its_replay_gain() {
         let db = LibraryDb::open_memory().unwrap();
         let track = Track {
-            path: "/music/a.flac".into(),
-            provider_id: "local".into(),
             rg_track_gain: Some(-9.83),
             rg_album_gain: Some(-8.5),
-            ..Track::default()
+            ..crate::library::LibraryScanner::local_track("/music/a.flac".into())
         };
         db.upsert_track(&track, 10).unwrap();
         let stored = &db.all_tracks(Some("local")).unwrap()[0];
