@@ -120,6 +120,14 @@ pub enum TaggerMessage {
     /// Submit the fingerprints of the files that have a recording id.
     SubmitAcoustIds,
 
+    // --- ReplayGain ---
+    /// Measure the loudness of the selected files (every file when nothing
+    /// is selected) and fill in the ReplayGain tags.
+    ReplayGain,
+    CancelReplayGain,
+    /// The reference loudness (LUFS) the gain is computed for.
+    ReplayGainTarget(f64),
+
     // --- Page chrome ---
     /// Open the Settings drawer (to set the AcoustID keys).
     OpenSettings,
@@ -164,6 +172,12 @@ pub enum TaggerEvent {
         generation: u64,
         file: FileId,
         result: ScanFileResult,
+    },
+    /// One file's loudness was measured.
+    LoudnessMeasured {
+        generation: u64,
+        file: FileId,
+        result: Result<crate::library::loudness::FileLoudness, String>,
     },
     /// One file was written.
     FileSaved {

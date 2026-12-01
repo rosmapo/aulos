@@ -338,6 +338,14 @@ fn dispatch(app: &mut App, msg: TaggerMessage) {
         }
         M::SubmitAcoustIds => start_submit(app),
 
+        // ReplayGain.
+        M::ReplayGain => start_replaygain(app),
+        M::CancelReplayGain => {
+            work::cancel_loudness();
+            app.session.tagger.cancel_loudness();
+        }
+        M::ReplayGainTarget(lufs) => app.session.tagger.set_loudness_target(lufs),
+
         // Page chrome.
         M::OpenSettings => app.navigate(Route::Settings),
         M::DismissNotice => app.session.tagger.dismiss_notice(),
@@ -418,6 +426,19 @@ fn handle_event(app: &mut App, event: TaggerEvent) {
             ScanStep::FetchRelease(request) => spawn(app, work::release(request)),
             ScanStep::NoMatch => notice(app, false, aulos_core::fl!("tagger-ui-scan-unrecognised")),
         },
+        E::LoudnessMeasured {
+            generation,
+            file,
+            result,
+        } => {
+            let was_running = app.session.tagger.loudness().is_some_and(|l| !l.finished);
+            app.session
+                .tagger
+                .finish_loudness_file(generation, file, result);
+            if was_running {
+                after_loudness(app);
+            }
+        }
         E::FileSaved { file, result } => {
             if let Some(summary) = app.session.tagger.finish_save(file, result) {
                 after_save(app, summary);
@@ -479,6 +500,7 @@ fn run_ready_action(app: &mut App) {
         Some(TagAction::Edit) | None => {}
         Some(TagAction::LookUp) => start_lookup(app),
         Some(TagAction::AcoustId) => start_scan(app),
+        Some(TagAction::ReplayGain) => start_replaygain(app),
     }
 }
 
@@ -520,6 +542,36 @@ fn start_scan(app: &mut App) {
         return;
     };
     spawn_all(app, work::scan(start, key));
+}
+
+fn start_replaygain(app: &mut App) {
+    let Some(start) = app.session.tagger.begin_loudness() else {
+        notice(app, true, aulos_core::fl!("tagger-ui-no-files-replaygain"));
+        return;
+    };
+    spawn_all(app, work::loudness(start));
+}
+
+/// Tells how a finished measurement went.
+fn after_loudness(app: &mut App) {
+    let Some(scan) = app.session.tagger.loudness() else {
+        return;
+    };
+    if !scan.finished {
+        return;
+    }
+    let measured = scan.done - scan.failures.len();
+    let text = if let Some((_, error)) = scan.failures.first() {
+        aulos_core::fl!(
+            "tagger-ui-replaygain-failed",
+            count = scan.failures.len(),
+            error = error.clone()
+        )
+    } else {
+        aulos_core::fl!("tagger-ui-replaygain-done", count = measured)
+    };
+    let error = measured == 0;
+    notice(app, error, text);
 }
 
 fn start_submit(app: &mut App) {
@@ -1295,6 +1347,7 @@ fn header(app: &App, ui: &mut Ui, facts: &Facts, acts: &mut Vec<Act>) {
         ui.horizontal(|ui| {
             header_left(app, ui, facts, acts);
             header_scan(app, ui, acts);
+            header_loudness(app, ui, acts);
             right_aligned(ui, acts);
         });
     } else {
@@ -1306,6 +1359,9 @@ fn header(app: &App, ui: &mut Ui, facts: &Facts, acts: &mut Vec<Act>) {
             .is_some_and(|s| matches!(s.phase, ScanPhase::Running | ScanPhase::Resolving))
         {
             ui.horizontal(|ui| header_scan(app, ui, acts));
+        }
+        if app.session.tagger.loudness().is_some() {
+            ui.horizontal(|ui| header_loudness(app, ui, acts));
         }
         right_aligned(ui, acts);
     }
@@ -1367,6 +1423,19 @@ fn header_left(app: &App, ui: &mut Ui, facts: &Facts, acts: &mut Vec<Act>) {
         scan.on_disabled_hover_text(aulos_core::fl!("tagger-ui-scan-disabled-hover"));
     } else if scan.clicked() {
         acts.push(Act::Msg(TaggerMessage::Scan));
+    }
+    if tool_button(
+        ui,
+        &pal,
+        &aulos_core::fl!("tagger-ui-replaygain-button"),
+        regular::SPEAKER_HIGH,
+        Look::Tool,
+        !facts.busy && facts.has_target,
+    )
+    .on_hover_text(aulos_core::fl!("tagger-ui-replaygain-tooltip"))
+    .clicked()
+    {
+        acts.push(Act::Msg(TaggerMessage::ReplayGain));
     }
     if tool_icon(
         ui,
@@ -1431,6 +1500,69 @@ fn header_scan(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
         true,
     ) {
         acts.push(Act::Msg(TaggerMessage::CancelScan));
+    }
+}
+
+/// The ReplayGain measurement: progress with a cancel control while it
+/// runs, then the reference loudness the proposed gains are computed for.
+fn header_loudness(app: &App, ui: &mut Ui, acts: &mut Vec<Act>) {
+    let pal = app.pal;
+    let Some(scan) = app.session.tagger.loudness() else {
+        return;
+    };
+    ui.add_space(8.0);
+    if !scan.finished {
+        let total = scan.files.len();
+        ui.label(
+            RichText::new(aulos_core::fl!(
+                "tagger-ui-replaygain-progress",
+                done = scan.done,
+                total = total
+            ))
+            .font(theme::mono(11.5))
+            .color(pal.text_2),
+        );
+        let (rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width().clamp(80.0, 200.0), 4.0),
+            Sense::hover(),
+        );
+        let frac = if total == 0 {
+            0.0
+        } else {
+            scan.done as f32 / total as f32
+        };
+        paint_rail(ui, rect, frac, pal.reed, pal.track);
+        let (hit, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+        if icon_hit(
+            ui,
+            &pal,
+            hit,
+            Id::new("tagger-cancel-replaygain"),
+            regular::X,
+            &aulos_core::fl!("tagger-ui-replaygain-cancel"),
+            true,
+        ) {
+            acts.push(Act::Msg(TaggerMessage::CancelReplayGain));
+        }
+    } else if scan.done > scan.failures.len() {
+        ui.label(
+            RichText::new(aulos_core::fl!("tagger-ui-replaygain-target"))
+                .font(theme::mono(11.5))
+                .color(pal.text_2),
+        );
+        let mut target = scan.target_lufs;
+        if ui
+            .add(
+                egui::DragValue::new(&mut target)
+                    .speed(0.1)
+                    .range(-30.0..=-5.0)
+                    .fixed_decimals(1)
+                    .suffix(" LUFS"),
+            )
+            .changed()
+        {
+            acts.push(Act::Msg(TaggerMessage::ReplayGainTarget(target)));
+        }
     }
 }
 

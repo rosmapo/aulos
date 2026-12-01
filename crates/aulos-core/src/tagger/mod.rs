@@ -33,8 +33,8 @@ pub use file::{AcoustIdHit, FileId, FileStatus, SubmissionState, TagFile, TrackA
 pub use message::{TaggerEvent, TaggerMessage};
 pub use state::{
     AddFieldDraft, AddFieldError, Confirm, LoadRequest, LoadedFile, LookupSource, LookupState,
-    Notice, Remote, SaveJob, SaveSummary, ScanFileResult, ScanPhase, ScanStart, ScanState,
-    ScanStep, SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState,
+    LoudnessScan, LoudnessStart, Notice, Remote, SaveJob, SaveSummary, ScanFileResult, ScanPhase,
+    ScanStart, ScanState, ScanStep, SeedFile, SubmitJob, SubmitResult, SubmitStart, TaggerState,
 };
 
 use crate::library::Track;
@@ -58,6 +58,8 @@ pub enum TagAction {
     LookUp,
     /// "Scan with AcoustID": load, then fingerprint and identify the files.
     AcoustId,
+    /// "ReplayGain…": load, then measure the loudness and propose the gain tags.
+    ReplayGain,
 }
 
 /// Whether `track` is a file Aulos can edit tags of: a file of the local

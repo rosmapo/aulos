@@ -12,6 +12,7 @@
 //! state instead of landing on the wrong files.
 
 use super::jobs::{self, LOAD_CHUNK, LOOKUP_MIN_GAP};
+use super::state::LoudnessStart;
 use super::state::{CoverRequest, ReleaseRequest, SearchRequest, SeedFile};
 use super::{
     FileId, LoadRequest, LoadedFile, SaveJob, ScanFileResult, ScanStart, SubmitJob, SubmitResult,
@@ -40,6 +41,11 @@ static LAST_LOOKUP: Mutex<Option<Instant>> = Mutex::const_new(None);
 /// The scan whose files may still be fingerprinted; `0` when none (a
 /// cancelled scan's queued files stop at their next checkpoint).
 static ACTIVE_SCAN: AtomicU64 = AtomicU64::new(0);
+
+/// Files being decoded for loudness at once.
+static LOUDNESS_PERMITS: Semaphore = Semaphore::const_new(3);
+/// The loudness measurement whose files may still be decoded; `0` when none.
+static ACTIVE_LOUDNESS: AtomicU64 = AtomicU64::new(0);
 
 /// Runs blocking work off the UI thread.
 async fn blocking<T, F>(work: F) -> Result<T, String>
@@ -294,6 +300,39 @@ fn refresh_library_blocking(written: &[PathBuf], album_keys: &[String]) -> usize
         tracing::error!("scan_paths after saving tags failed: {e}");
         0
     })
+}
+
+// --- ReplayGain -----------------------------------------------------------------
+
+/// Makes the measurement of `start` the active one and returns one job per
+/// file: decode it and measure its loudness.
+pub fn loudness(start: LoudnessStart) -> impl Iterator<Item = impl Future<Output = TaggerEvent>> {
+    ACTIVE_LOUDNESS.store(start.generation, Ordering::Relaxed);
+    let generation = start.generation;
+    start.files.into_iter().map(move |(file, path)| async move {
+        let permit = LOUDNESS_PERMITS.acquire().await;
+        let result = if ACTIVE_LOUDNESS.load(Ordering::Relaxed) == generation {
+            blocking(move || {
+                crate::library::loudness::measure_file(&path, || {
+                    ACTIVE_LOUDNESS.load(Ordering::Relaxed) != generation
+                })
+            })
+            .await
+        } else {
+            Err("cancelled".to_owned())
+        };
+        drop(permit);
+        TaggerEvent::LoudnessMeasured {
+            generation,
+            file,
+            result,
+        }
+    })
+}
+
+/// Stops the running measurement.
+pub fn cancel_loudness() {
+    ACTIVE_LOUDNESS.store(0, Ordering::Relaxed);
 }
 
 // --- AcoustID -------------------------------------------------------------------

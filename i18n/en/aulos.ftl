@@ -189,6 +189,7 @@ menu-edit-tags = Edit tags…
 menu-edit-album-tags = Edit album tags…
 menu-lookup-musicbrainz = Look up on MusicBrainz
 menu-scan-acoustid = Scan with AcoustID
+menu-replaygain = ReplayGain…
 
 ## Radio
 radio = Radio
@@ -1598,6 +1599,14 @@ tagger-ui-pick-image = Choose an image
 
 ## header
 tagger-ui-scan-button = AcoustID scan
+tagger-ui-replaygain-button = ReplayGain
+tagger-ui-replaygain-tooltip = Measure loudness (EBU R128) and propose ReplayGain tags
+tagger-ui-replaygain-progress = Measuring { $done } / { $total }
+tagger-ui-replaygain-cancel = Cancel measuring
+tagger-ui-replaygain-target = Target
+tagger-ui-no-files-replaygain = There are no files to measure.
+tagger-ui-replaygain-done = ReplayGain proposed for { $count } files. Check the values and save.
+tagger-ui-replaygain-failed = { $count } files could not be measured: { $error }
 tagger-ui-scan-disabled-hover = Set an AcoustID application key in Settings to scan.
 tagger-ui-scan-progress = Fingerprinting { $done } / { $total }
 tagger-ui-scan-loading-release = Loading the matching release…

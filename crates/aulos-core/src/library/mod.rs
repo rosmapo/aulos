@@ -17,6 +17,7 @@ pub mod genre;
 pub mod history;
 pub mod home;
 pub mod home_state;
+pub mod loudness;
 mod lyrics;
 pub mod m3u;
 pub mod palette;

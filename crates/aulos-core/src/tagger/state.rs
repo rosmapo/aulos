@@ -274,6 +274,28 @@ pub struct ScanState {
     hits: Vec<(FileId, LookupResult)>,
 }
 
+/// ReplayGain work: the files to measure.
+#[derive(Debug, Clone)]
+pub struct LoudnessStart {
+    pub generation: u64,
+    pub files: Vec<(FileId, PathBuf)>,
+}
+
+/// A loudness measurement in progress, or the last one finished.
+#[derive(Debug)]
+pub struct LoudnessScan {
+    pub files: Vec<FileId>,
+    /// Files finished (successfully or not).
+    pub done: usize,
+    pub failures: Vec<(FileId, String)>,
+    /// The loudness the gain is computed for, in LUFS.
+    pub target_lufs: f64,
+    /// Every file is done.
+    pub finished: bool,
+    generation: u64,
+    results: HashMap<FileId, crate::library::loudness::FileLoudness>,
+}
+
 /// Fingerprint submission in progress.
 #[derive(Debug, Default)]
 struct SubmitBatch {
@@ -397,6 +419,7 @@ pub struct TaggerState {
 
     lookup: Option<LookupState>,
     scan: Option<ScanState>,
+    loudness: Option<LoudnessScan>,
     submit: Option<SubmitBatch>,
     save: Option<SaveBatch>,
     confirm: Option<Confirm>,
@@ -646,6 +669,13 @@ impl TaggerState {
                 .scan
                 .as_ref()
                 .is_some_and(|s| matches!(s.phase, ScanPhase::Running | ScanPhase::Resolving))
+            || self.loudness.as_ref().is_some_and(|l| !l.finished)
+    }
+
+    /// The ReplayGain measurement, running or finished.
+    #[must_use]
+    pub fn loudness(&self) -> Option<&LoudnessScan> {
+        self.loudness.as_ref()
     }
 
     // --- Derived data -------------------------------------------------------
@@ -1492,6 +1522,142 @@ impl TaggerState {
     /// Hides the lookup panel; whatever it applied stays in the edits.
     pub fn close_lookup(&mut self) {
         self.lookup = None;
+    }
+
+    // --- ReplayGain ---------------------------------------------------------------------
+
+    /// Starts measuring the target files; returns what to decode.
+    pub fn begin_loudness(&mut self) -> Option<LoudnessStart> {
+        let targets = self.target_files();
+        if targets.is_empty() {
+            return None;
+        }
+        let generation = self.request_id();
+        let files: Vec<(FileId, PathBuf)> = targets
+            .iter()
+            .filter_map(|id| self.file(*id).map(|f| (f.id, f.path.clone())))
+            .collect();
+        let target_lufs = self
+            .loudness
+            .as_ref()
+            .map_or(crate::library::loudness::REFERENCE_LUFS, |l| l.target_lufs);
+        self.loudness = Some(LoudnessScan {
+            files: targets,
+            done: 0,
+            failures: Vec::new(),
+            target_lufs,
+            finished: false,
+            generation,
+            results: HashMap::new(),
+        });
+        Some(LoudnessStart { generation, files })
+    }
+
+    /// Abandons the running measurement; results still on their way are
+    /// dropped.
+    pub fn cancel_loudness(&mut self) {
+        if let Some(scan) = &mut self.loudness
+            && !scan.finished
+        {
+            scan.finished = true;
+            scan.generation = 0;
+        }
+    }
+
+    /// Records one file's measurement; after the last one, the gain tags are
+    /// proposed as edits.
+    pub fn finish_loudness_file(
+        &mut self,
+        generation: u64,
+        file: FileId,
+        result: Result<crate::library::loudness::FileLoudness, String>,
+    ) {
+        let Some(scan) = &mut self.loudness else {
+            return;
+        };
+        if scan.generation != generation || scan.finished || !scan.files.contains(&file) {
+            return;
+        }
+        scan.done += 1;
+        match result {
+            Ok(loudness) if loudness.lufs().is_some() => {
+                scan.results.insert(file, loudness);
+            }
+            Ok(_) => scan.failures.push((file, "silent".to_owned())),
+            Err(error) => scan.failures.push((file, error)),
+        }
+        if scan.done >= scan.files.len() {
+            scan.finished = true;
+            self.apply_loudness();
+        }
+    }
+
+    /// Changes the reference loudness and proposes the gains again.
+    pub fn set_loudness_target(&mut self, target_lufs: f64) {
+        let Some(scan) = &mut self.loudness else {
+            return;
+        };
+        scan.target_lufs = target_lufs.clamp(-30.0, -5.0);
+        if scan.finished {
+            self.apply_loudness();
+        }
+    }
+
+    /// Writes the measured gains and peaks into the files' edits: the track
+    /// values from each file, the album values from all the measured files
+    /// of one album taken together.
+    fn apply_loudness(&mut self) {
+        use crate::library::loudness::{format_gain, format_peak, gain_db, integrated_lufs};
+        let Some(scan) = &self.loudness else {
+            return;
+        };
+        let target = scan.target_lufs;
+        let mut albums: HashMap<String, Vec<FileId>> = HashMap::new();
+        for id in &scan.files {
+            if scan.results.contains_key(id)
+                && let Some(file) = self.file(*id)
+            {
+                albums
+                    .entry(library_album_key(&file.edited))
+                    .or_default()
+                    .push(*id);
+            }
+        }
+        let mut values: Vec<(FileId, [String; 4])> = Vec::new();
+        for ids in albums.values() {
+            let parts: Vec<&[f64]> = ids
+                .iter()
+                .map(|id| scan.results[id].blocks.as_slice())
+                .collect();
+            let album_gain = integrated_lufs(parts).map(|l| format_gain(gain_db(l, target)));
+            let album_peak = ids
+                .iter()
+                .map(|id| scan.results[id].peak)
+                .fold(0.0f32, f32::max);
+            for id in ids {
+                let result = &scan.results[id];
+                let Some(lufs) = result.lufs() else { continue };
+                values.push((
+                    *id,
+                    [
+                        format_gain(gain_db(lufs, target)),
+                        format_peak(result.peak),
+                        album_gain.clone().unwrap_or_default(),
+                        format_peak(album_peak),
+                    ],
+                ));
+            }
+        }
+        for (id, [track_gain, track_peak, album_gain, album_peak]) in values {
+            if let Some(file) = self.file_mut(id) {
+                file.edited.set(keys::REPLAYGAIN_TRACK_GAIN, &track_gain);
+                file.edited.set(keys::REPLAYGAIN_TRACK_PEAK, &track_peak);
+                file.edited.set(keys::REPLAYGAIN_ALBUM_GAIN, &album_gain);
+                file.edited.set(keys::REPLAYGAIN_ALBUM_PEAK, &album_peak);
+                file.refresh_status();
+            }
+        }
+        self.refresh_rows();
     }
 
     // --- AcoustID scan ----------------------------------------------------------------

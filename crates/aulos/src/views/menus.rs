@@ -225,6 +225,11 @@ fn tag_items(ui: &mut Ui, tracks: impl Fn() -> Vec<Track>) -> Option<MenuAction>
             aulos_core::fl!("menu-scan-acoustid"),
             TagAction::AcoustId,
         ),
+        (
+            regular::SPEAKER_HIGH,
+            aulos_core::fl!("menu-replaygain"),
+            TagAction::ReplayGain,
+        ),
     ] {
         if menu_item(ui, icon, &label, Trailing::None).clicked() {
             out = Some(MenuAction::Tag {
