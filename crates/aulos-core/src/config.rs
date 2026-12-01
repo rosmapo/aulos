@@ -361,6 +361,9 @@ pub struct Config {
     /// Opening an artist with a single album on the Artists page goes
     /// straight to that album.
     pub artists_open_single_album: bool,
+    /// Opening a genre with a single artist on the Genres page goes straight
+    /// to that artist's albums.
+    pub genres_open_single_artist: bool,
     /// Sort order of the genres view.
     pub genres_sort: AlbumSort,
     /// Name the Home page greets; empty greets without a name.
@@ -552,6 +555,7 @@ impl Default for Config {
             artists_sort: AlbumSort::default(),
             artists_sort_ignore_the: false,
             artists_open_single_album: false,
+            genres_open_single_artist: false,
             genres_sort: AlbumSort::default(),
             user_name: String::new(),
             convert_out_dir: None,

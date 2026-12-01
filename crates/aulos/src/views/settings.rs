@@ -1518,6 +1518,17 @@ fn sec_library(app: &mut App, ui: &mut Ui) {
     ) {
         app.session.set_artists_open_single_album(v);
     }
+    let open_single_artist = app.session.config.config.genres_open_single_artist;
+    if let Some(v) = toggle_row(
+        ui,
+        &pal,
+        &aulos_core::fl!("settings-open-single-artist-title"),
+        &aulos_core::fl!("settings-open-single-artist-desc"),
+        false,
+        open_single_artist,
+    ) {
+        app.session.set_genres_open_single_artist(v);
+    }
     let mut submit = false;
     let mut reset = false;
     row(

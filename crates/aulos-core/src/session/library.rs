@@ -314,6 +314,12 @@ impl Session {
         self.config.save();
     }
 
+    /// Open a genre with a single artist straight on that artist, or not.
+    pub fn set_genres_open_single_artist(&mut self, on: bool) {
+        self.config.config.genres_open_single_artist = on;
+        self.config.save();
+    }
+
     /// Order the Genres page by `sort` (and remember it).
     pub fn set_genres_sort(&mut self, sort: AlbumSort) {
         self.config.config.genres_sort = sort;
