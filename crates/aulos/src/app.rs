@@ -1567,7 +1567,6 @@ impl App {
                 egui::Key::Num5,
                 egui::Key::Num6,
                 egui::Key::Num7,
-                egui::Key::Num8,
             ]
             .iter()
             .position(|k| i.key_pressed(*k) && !i.modifiers.any());
@@ -1662,7 +1661,6 @@ impl App {
                 Route::Albums,
                 Route::Artists,
                 Route::Songs,
-                Route::Genres,
                 Route::Folders,
                 Route::Playlists,
                 Route::Podcasts,

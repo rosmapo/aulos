@@ -14,7 +14,7 @@ pub(super) struct Item {
     pub(super) key: Option<&'static str>,
 }
 
-pub(super) const LIBRARY: [Item; 7] = [
+pub(super) const LIBRARY: [Item; 6] = [
     Item {
         route: Route::Home,
         icon: regular::HOUSE,
@@ -44,25 +44,18 @@ pub(super) const LIBRARY: [Item; 7] = [
         key: Some("4"),
     },
     Item {
-        route: Route::Genres,
-        icon: regular::SHAPES,
-        icon_fill: fill::SHAPES,
-        label: || aulos_core::fl!("sidebar-genres"),
-        key: Some("5"),
-    },
-    Item {
         route: Route::Folders,
         icon: regular::FOLDER_SIMPLE,
         icon_fill: fill::FOLDER_SIMPLE,
         label: || aulos_core::fl!("sidebar-folders"),
-        key: Some("6"),
+        key: Some("5"),
     },
     Item {
         route: Route::Playlists,
         icon: regular::PLAYLIST,
         icon_fill: fill::PLAYLIST,
         label: || aulos_core::fl!("sidebar-playlists"),
-        key: Some("7"),
+        key: Some("6"),
     },
 ];
 
@@ -72,7 +65,7 @@ pub(super) const LISTEN: [Item; 2] = [
         icon: regular::MICROPHONE_STAGE,
         icon_fill: fill::MICROPHONE_STAGE,
         label: || aulos_core::fl!("sidebar-podcasts"),
-        key: Some("8"),
+        key: Some("7"),
     },
     Item {
         route: Route::Radio,

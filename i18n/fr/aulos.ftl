@@ -756,6 +756,7 @@ menus-key-enter = Entrée
 
 # artists (views/artists.rs)
 artists-filter-album-artists = Artistes d’album
+artists-filter-all = Tous
 artists-filter-all-credited = Tous les artistes crédités
 artists-photos-hint = Les photos apparaissent lorsque Données en ligne › Photos d’artistes est activé. Sinon, les artistes ont leurs initiales sur fond coloré.
 artists-no-matches-title = Aucun artiste correspondant
