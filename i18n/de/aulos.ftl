@@ -1200,6 +1200,8 @@ settings-show-va-title = „Various Artists“ unter Künstler anzeigen
 settings-show-va-desc = Compilations bleiben in jedem Fall über Alben erreichbar.
 settings-sort-ignore-the-title = Künstler ohne führendes „The“ sortieren
 settings-sort-ignore-the-desc = „The Beatles“ wird unter B einsortiert, auch wenn Alben nach Künstler sortiert sind. Albumtitel sind nicht betroffen.
+settings-open-single-album-title = Einzelnes Album direkt öffnen
+settings-open-single-album-desc = Ein Künstler mit nur einem Album öffnet direkt dieses Album statt der Künstlerseite.
 settings-m3u-relative-title = Relative Pfade in exportierten M3U-Playlists
 settings-m3u-relative-desc = Titelpfade relativ zur Playlist-Datei statt absolut schreiben.
 

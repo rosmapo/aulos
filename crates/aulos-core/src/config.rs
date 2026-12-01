@@ -358,6 +358,9 @@ pub struct Config {
     /// Sort artists as if their name had no leading "The" ("The Beatles"
     /// under B). Only artists: album titles keep their articles.
     pub artists_sort_ignore_the: bool,
+    /// Opening an artist with a single album on the Artists page goes
+    /// straight to that album.
+    pub artists_open_single_album: bool,
     /// Sort order of the genres view.
     pub genres_sort: AlbumSort,
     /// Name the Home page greets; empty greets without a name.
@@ -548,6 +551,7 @@ impl Default for Config {
             albums_sort: AlbumSort::default(),
             artists_sort: AlbumSort::default(),
             artists_sort_ignore_the: false,
+            artists_open_single_album: false,
             genres_sort: AlbumSort::default(),
             user_name: String::new(),
             convert_out_dir: None,

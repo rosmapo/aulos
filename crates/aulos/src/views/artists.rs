@@ -690,7 +690,17 @@ fn browse(app: &mut App, ui: &mut Ui) {
         state.fav_key = None;
     }
     if let Some(name) = out.open {
-        app.navigate(Route::Artist(name));
+        let lib = &app.session.library;
+        let single = app.session.config.config.artists_open_single_album;
+        let album = single
+            .then(|| lib.artists.iter().find(|a| a.name == name))
+            .flatten()
+            .filter(|a| a.albums.len() == 1)
+            .map(|a| a.albums[0].cover_key.clone());
+        match album {
+            Some(key) => app.navigate(Route::Album(key)),
+            None => app.navigate(Route::Artist(name)),
+        }
     }
     if let Some(action) = out.action {
         menus::apply(app, action);

@@ -1507,6 +1507,17 @@ fn sec_library(app: &mut App, ui: &mut Ui) {
     ) {
         app.session.set_artists_sort_ignore_the(v);
     }
+    let open_single = app.session.config.config.artists_open_single_album;
+    if let Some(v) = toggle_row(
+        ui,
+        &pal,
+        &aulos_core::fl!("settings-open-single-album-title"),
+        &aulos_core::fl!("settings-open-single-album-desc"),
+        false,
+        open_single,
+    ) {
+        app.session.set_artists_open_single_album(v);
+    }
     let mut submit = false;
     let mut reset = false;
     row(

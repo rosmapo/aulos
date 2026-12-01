@@ -308,6 +308,12 @@ impl Session {
         self.resort_library();
     }
 
+    /// Open an artist with a single album straight on that album, or not.
+    pub fn set_artists_open_single_album(&mut self, on: bool) {
+        self.config.config.artists_open_single_album = on;
+        self.config.save();
+    }
+
     /// Order the Genres page by `sort` (and remember it).
     pub fn set_genres_sort(&mut self, sort: AlbumSort) {
         self.config.config.genres_sort = sort;
