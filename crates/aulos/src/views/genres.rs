@@ -197,16 +197,13 @@ fn browse(app: &mut App, ui: &mut Ui) {
             });
     }
     if let Some(name) = out.open {
-        let artist = app
-            .session
-            .config
-            .config
-            .genres_open_single_artist
-            .then(|| single_artist(&app.session.library, &name))
-            .flatten();
-        match artist {
-            Some(artist) => app.navigate(Route::Artist(artist)),
-            None => app.navigate(Route::Genre(name)),
+        if app.session.config.config.genres_open_single_artist {
+            match super::artists::single_artist(&app.session.library.artists, &name) {
+                Some(artist) => app.navigate(Route::Artist(artist)),
+                None => super::artists::show_genre(app, name),
+            }
+        } else {
+            app.navigate(Route::Genre(name));
         }
     }
     if let Some(action) = out.action {
@@ -478,24 +475,6 @@ fn refresh_stats(app: &mut App, idx: usize) {
         secs,
         artists,
     });
-}
-
-/// The only artist with an album in `genre`, if there is exactly one.
-fn single_artist(lib: &aulos_core::library::state::LibraryState, genre: &str) -> Option<String> {
-    let mut found: Option<&str> = None;
-    for artist in &lib.artists {
-        let has = artist
-            .albums
-            .iter()
-            .any(|a| a.genres().iter().any(|g| g.eq_ignore_ascii_case(genre)));
-        if has {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(artist.name.as_str());
-        }
-    }
-    found.map(str::to_owned)
 }
 
 fn detail(app: &mut App, ui: &mut Ui, name: &str) {

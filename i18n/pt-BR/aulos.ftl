@@ -1204,8 +1204,8 @@ settings-sort-ignore-the-title = Ordenar artistas sem o “The” inicial
 settings-sort-ignore-the-desc = “The Beatles” aparece na letra B, também ao ordenar álbuns por artista. Os títulos de álbuns não são afetados.
 settings-open-single-album-title = Abrir diretamente um álbum único
 settings-open-single-album-desc = Um artista com apenas um álbum abre esse álbum em vez da página do artista.
-settings-open-single-artist-title = Abrir diretamente um gênero de um só artista
-settings-open-single-artist-desc = Um gênero com apenas um artista abre os álbuns desse artista em vez da página do gênero.
+settings-open-single-artist-title = Abrir um gênero diretamente
+settings-open-single-artist-desc = Um gênero com um só artista abre os álbuns dele; um gênero com vários artistas abre a lista de artistas desse gênero. O mesmo vale para o filtro de gênero da página Artistas.
 settings-m3u-relative-title = Caminhos relativos em playlists M3U exportadas
 settings-m3u-relative-desc = Grava os caminhos das faixas relativos ao arquivo da playlist em vez de absolutos.
 

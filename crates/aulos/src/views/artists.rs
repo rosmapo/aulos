@@ -481,6 +481,31 @@ struct BrowseOut {
     settings: bool,
 }
 
+/// Whether one of the albums of `artist` is in `genre` (a genre tag of its
+/// tracks, whole or as one of its `;`-separated values).
+fn artist_has_genre(artist: &Artist, genre: &str) -> bool {
+    artist.albums.iter().any(|a| {
+        a.tracks.iter().any(|t| t.genre.eq_ignore_ascii_case(genre))
+            || a.genres().iter().any(|g| g.eq_ignore_ascii_case(genre))
+    })
+}
+
+/// The only artist with an album in `genre`, if there is exactly one.
+pub(crate) fn single_artist(artists: &[Artist], genre: &str) -> Option<String> {
+    let mut found = artists.iter().filter(|a| artist_has_genre(a, genre));
+    let first = found.next()?;
+    found.next().is_none().then(|| first.name.clone())
+}
+
+/// Opens the Artists page showing only the artists of `genre`.
+pub(crate) fn show_genre(app: &mut App, genre: String) {
+    let state = &mut app.views.artists;
+    state.genre = Some(genre);
+    state.favourites_only = false;
+    state.fav_key = None;
+    app.navigate(Route::Artists);
+}
+
 /// Whether a row filter (favourites or genre) is active.
 fn filtered(state: &State) -> bool {
     state.favourites_only || state.genre.is_some()
@@ -504,11 +529,11 @@ fn refresh_favourites(app: &mut App) {
     genres.sort_by_key(|g| g.to_lowercase());
     genres.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     state.genres = genres;
-    if state
-        .genre
-        .as_ref()
-        .is_some_and(|g| !state.genres.iter().any(|x| x.eq_ignore_ascii_case(g)))
-    {
+    if state.genre.as_ref().is_some_and(|g| {
+        !lib.visible_artists()
+            .iter()
+            .any(|artist| artist_has_genre(artist, g))
+    }) {
         state.genre = None;
     }
     state.fav_rows.clear();
@@ -522,12 +547,7 @@ fn refresh_favourites(app: &mut App) {
                 .albums
                 .iter()
                 .any(|a| a.tracks.iter().any(|t| t.is_favorite));
-        let genre_ok = genre.as_deref().is_none_or(|g| {
-            artist
-                .albums
-                .iter()
-                .any(|a| a.genres().iter().any(|x| x.eq_ignore_ascii_case(g)))
-        });
+        let genre_ok = genre.as_deref().is_none_or(|g| artist_has_genre(artist, g));
         if fav_ok && genre_ok {
             state.fav_rows.push(i);
         }
@@ -686,8 +706,14 @@ fn browse(app: &mut App, ui: &mut Ui) {
     }
     if let Some(g) = out.genre {
         let state = &mut app.views.artists;
-        state.genre = g;
+        state.genre = g.clone();
         state.fav_key = None;
+        if let Some(g) = g
+            && app.session.config.config.genres_open_single_artist
+            && let Some(artist) = single_artist(app.session.library.visible_artists(), &g)
+        {
+            app.navigate(Route::Artist(artist));
+        }
     }
     if let Some(name) = out.open {
         let lib = &app.session.library;
