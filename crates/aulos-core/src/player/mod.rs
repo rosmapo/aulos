@@ -227,6 +227,14 @@ impl Player {
                 self.active_backend = ActiveBackend::Local;
                 // Apply replay gain to the local backend before playing.
                 let gain = self.compute_replay_gain(track);
+                tracing::info!(
+                    "replay gain for '{}': {:?} (mode {:?}, track tag {:?}, album tag {:?})",
+                    track.title,
+                    gain,
+                    self.replay_gain_mode,
+                    track.rg_track_gain,
+                    track.rg_album_gain
+                );
                 self.local_backend.set_replay_gain_db(gain);
             }
             TrackSource::MpdFile(_) => {
