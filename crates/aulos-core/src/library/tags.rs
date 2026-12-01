@@ -356,6 +356,24 @@ fn apply_tags(raw: &[SymTag], out: &mut AudioTags) {
                 lyric_tags.push(v.to_string());
                 continue;
             }
+            // iTunes-style free-form ReplayGain atoms (`com.apple.iTunes:
+            // REPLAYGAIN_TRACK_GAIN`) have no standard tag either.
+            if let RawValue::String(v) = &tag.raw.value
+                && let Some(name) = tag.raw.key.rsplit(':').next()
+            {
+                if name.eq_ignore_ascii_case("REPLAYGAIN_TRACK_GAIN") {
+                    if out.rg_track_gain.is_none() {
+                        out.rg_track_gain = parse_replay_gain(v);
+                    }
+                    continue;
+                }
+                if name.eq_ignore_ascii_case("REPLAYGAIN_ALBUM_GAIN") {
+                    if out.rg_album_gain.is_none() {
+                        out.rg_album_gain = parse_replay_gain(v);
+                    }
+                    continue;
+                }
+            }
             // RIFF INFO writers (ffmpeg, ...) store the track as `3/12`,
             // which symphonia's RIFF map rejects as a plain number; the raw
             // tag survives, so read the track number and total from it.
@@ -707,5 +725,12 @@ mod tests {
             Some(probed.properties.bitrate),
             crate::library::tech_info::bitrate_kbps(32 * 417, probed.properties.duration)
         );
+    }
+
+    #[test]
+    fn replay_gain_values_parse_with_sign_and_unit() {
+        assert_eq!(parse_replay_gain("-9.83 dB"), Some(-9.83));
+        assert_eq!(parse_replay_gain("+2.50 dB"), Some(2.5));
+        assert_eq!(parse_replay_gain("-6.5"), Some(-6.5));
     }
 }
