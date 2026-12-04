@@ -8,7 +8,7 @@ use crate::widgets::{
     slider_bar, text_width,
 };
 use aulos_core::config::RepeatMode;
-use aulos_core::format::{format_duration, format_duration_coarse};
+use aulos_core::format::format_duration;
 use aulos_core::library::{Lyrics, Track};
 use egui::{
     Align, Color32, CornerRadius, FontId, Mesh, Rect, Sense, Shadow, Shape, Ui, UiBuilder, pos2,
@@ -956,30 +956,15 @@ fn right_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
         x += widths[i] + 4.0;
     }
 
-    // Queue snapshot for the "up next" card and tab.
+    // Queue snapshot for the "up next" tab.
     let (queue, index) = match app.session.playback.player.as_ref() {
         Some(p) => (p.queue(), p.queue_index()),
         None => (&[][..], 0),
     };
     let upcoming = queue.get(index + 1..).unwrap_or(&[]);
-    let shown = if app.views.expanded.show_lyrics {
-        upcoming.len().min(3)
-    } else {
-        0
-    };
-    let card_h = if shown > 0 {
-        12.0 + 20.0 + shown as f32 * 42.0 + 12.0
-    } else {
-        0.0
-    };
-    let content_bottom = if shown > 0 {
-        col.bottom() - card_h - 16.0
-    } else {
-        col.bottom()
-    };
     let content = Rect::from_min_max(
         pos2(col.left(), tabs.bottom() + 16.0),
-        pos2(col.right(), content_bottom.max(tabs.bottom() + 16.0)),
+        pos2(col.right(), col.bottom().max(tabs.bottom() + 16.0)),
     );
 
     let mut jump: Option<usize> = None;
@@ -1027,57 +1012,6 @@ fn right_column(app: &mut App, ui: &mut Ui, col: Rect, track: &Track) {
                 });
         }
     });
-
-    // The UP NEXT card.
-    if shown > 0 {
-        let card = Rect::from_min_size(
-            pos2(col.left(), col.bottom() - card_h),
-            vec2(col.width(), card_h),
-        );
-        ui.painter()
-            .rect_filled(card, CornerRadius::same(12), Color32::from_black_alpha(77));
-        let head = Rect::from_min_size(
-            pos2(card.left() + 16.0, card.top() + 12.0),
-            vec2(card.width() - 32.0, 14.0),
-        );
-        paint_text_spaced(
-            ui.painter(),
-            head,
-            Align::Min,
-            &aulos_core::fl!("expanded-up-next").to_uppercase(),
-            theme::semibold(10.5),
-            CAPTION,
-            1.05,
-        );
-        let total: Duration = upcoming.iter().map(|t| t.duration).sum();
-        let more = aulos_core::fl!(
-            "expanded-more-queued",
-            count = upcoming.len(),
-            duration = format_duration_coarse(total.as_secs())
-        );
-        paint_text(
-            ui.painter(),
-            head,
-            Align::Max,
-            &more,
-            theme::regular(12.0),
-            CAPTION,
-        );
-        for (i, next) in upcoming.iter().take(shown).enumerate() {
-            let row = Rect::from_min_size(
-                pos2(card.left() + 12.0, card.top() + 32.0 + i as f32 * 42.0),
-                vec2(card.width() - 24.0, 42.0),
-            );
-            let resp = ui
-                .scope_builder(UiBuilder::new().max_rect(row), |ui| {
-                    queue_row(ui, &app.covers, next, row.width(), 42.0)
-                })
-                .inner;
-            if resp.clicked() {
-                jump = Some(index + 1 + i);
-            }
-        }
-    }
 
     if let Some(i) = jump {
         let u = app.session.queue_jump(i);
